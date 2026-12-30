@@ -2,13 +2,12 @@
 
 ## Part 1: Copy the files
 
-Copy everything inside `python/` or `dotnet/` into the root of your repo, including the hidden
+Copy everything inside `python/` or into the root of your repo, including the hidden
 `.github` folder. Then:
 
 - [ ] Edit the lines marked `CHANGE ME` in the `Dockerfile`.
 - [ ] Give the app a `/health` page that returns 200. AWS uses it to decide whether the app is up.
 - [ ] Python: have a `requirements.txt` and at least one test (pytest fails if it finds none).
-- [ ] C#: have a solution file in the repo root. The files assume .NET 10.
 
 CI and the security checks now work. Deployment stays off until Part 3.
 
