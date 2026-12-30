@@ -1,5 +1,8 @@
 name: Deploy
 
+# This file decides when to deploy and in what order. How to deploy lives in the
+# deploy/ folder, so changing hosting means replacing that folder, not this file.
+
 on:
   push:
     branches: [main]
@@ -17,35 +20,23 @@ jobs:
   ci:
     uses: ./.github/workflows/ci.yml
 
-  # Everything below is skipped until you set the AWS_ROLE_ARN variable (see SETUP.md).
+  # Everything below is skipped until you set the DEPLOY_ENABLED variable to true (see SETUP.md).
   build:
     needs: ci
-    if: vars.AWS_ROLE_ARN != ''
+    if: vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
-      id-token: write   # lets the job log in to AWS without stored keys
+      id-token: write   # lets the job log in to a cloud provider without stored keys
     outputs:
-      digest: ${{ steps.push.outputs.digest }}
+      version: ${{ steps.publish.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-      - uses: aws-actions/configure-aws-credentials@v6
+      - uses: ./deploy/publish
+        id: publish
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-      - uses: aws-actions/amazon-ecr-login@v2
-        id: ecr
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
-        id: push
-        with:
-          context: .
-          push: true
-          provenance: false
-          tags: ${{ steps.ecr.outputs.registry }}/${{ vars.APP_NAME }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          config: ${{ toJSON(vars) }}
 
   staging:
     needs: build
@@ -53,34 +44,21 @@ jobs:
     timeout-minutes: 30
     environment: staging
     permissions:
+      contents: read
       id-token: write
     steps:
-      - uses: aws-actions/configure-aws-credentials@v6
+      - uses: actions/checkout@v7
+      - uses: ./deploy/release
+        id: release
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-      - uses: aws-actions/amazon-ecr-login@v2
-        id: ecr
-      - uses: aws-actions/amazon-ecs-deploy-express-service@v1
-        id: deploy
-        with:
-          service-name: ${{ vars.APP_NAME }}-staging
-          image: ${{ steps.ecr.outputs.registry }}/${{ vars.APP_NAME }}@${{ needs.build.outputs.digest }}
-          execution-role-arn: ${{ vars.EXECUTION_ROLE_ARN }}
-          infrastructure-role-arn: ${{ vars.INFRASTRUCTURE_ROLE_ARN }}
-          container-port: 8080
-          health-check-path: /health
-          cpu: "256"
-          memory: "512"
-          min-task-count: 1
-          max-task-count: 1
-          environment-variables: '[{"name": "APP_ENV", "value": "staging"}]'
+          config: ${{ toJSON(vars) }}
+          environment: staging
+          version: ${{ needs.build.outputs.version }}
+          app-env: '{"APP_ENV": "staging"}'
       - name: Check the live site
         env:
-          ENDPOINT: ${{ steps.deploy.outputs.endpoint }}
-        run: |
-          curl --fail --silent --show-error --retry 10 --retry-delay 15 --retry-all-errors \
-            "https://${ENDPOINT#https://}/health"
+          URL: ${{ steps.release.outputs.url }}
+        run: curl --fail --silent --show-error --retry 10 --retry-delay 15 --retry-all-errors "$URL/health"
 
   production:
     needs: [build, staging]
@@ -88,31 +66,18 @@ jobs:
     timeout-minutes: 30
     environment: production
     permissions:
+      contents: read
       id-token: write
     steps:
-      - uses: aws-actions/configure-aws-credentials@v6
+      - uses: actions/checkout@v7
+      - uses: ./deploy/release
+        id: release
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-      - uses: aws-actions/amazon-ecr-login@v2
-        id: ecr
-      - uses: aws-actions/amazon-ecs-deploy-express-service@v1
-        id: deploy
-        with:
-          service-name: ${{ vars.APP_NAME }}-production
-          image: ${{ steps.ecr.outputs.registry }}/${{ vars.APP_NAME }}@${{ needs.build.outputs.digest }}
-          execution-role-arn: ${{ vars.EXECUTION_ROLE_ARN }}
-          infrastructure-role-arn: ${{ vars.INFRASTRUCTURE_ROLE_ARN }}
-          container-port: 8080
-          health-check-path: /health
-          cpu: "256"
-          memory: "512"
-          min-task-count: 1
-          max-task-count: 1
-          environment-variables: '[{"name": "APP_ENV", "value": "production"}]'
+          config: ${{ toJSON(vars) }}
+          environment: production
+          version: ${{ needs.build.outputs.version }}
+          app-env: '{"APP_ENV": "production"}'
       - name: Check the live site
         env:
-          ENDPOINT: ${{ steps.deploy.outputs.endpoint }}
-        run: |
-          curl --fail --silent --show-error --retry 10 --retry-delay 15 --retry-all-errors \
-            "https://${ENDPOINT#https://}/health"
+          URL: ${{ steps.release.outputs.url }}
+        run: curl --fail --silent --show-error --retry 10 --retry-delay 15 --retry-all-errors "$URL/health"

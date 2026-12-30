@@ -1,0 +1,32 @@
+name: Publish (AWS)
+description: Build the Docker image and push it to Amazon ECR
+
+inputs:
+  config:
+    description: All GitHub variables, as JSON
+    required: true
+
+outputs:
+  version:
+    description: Digest of the pushed image
+    value: ${{ steps.push.outputs.digest }}
+
+runs:
+  using: composite
+  steps:
+    - uses: aws-actions/configure-aws-credentials@v6
+      with:
+        role-to-assume: ${{ fromJSON(inputs.config).AWS_ROLE_ARN }}
+        aws-region: ${{ fromJSON(inputs.config).AWS_REGION }}
+    - uses: aws-actions/amazon-ecr-login@v2
+      id: ecr
+    - uses: docker/setup-buildx-action@v4
+    - uses: docker/build-push-action@v7
+      id: push
+      with:
+        context: .
+        push: true
+        provenance: false
+        tags: ${{ steps.ecr.outputs.registry }}/${{ fromJSON(inputs.config).APP_NAME }}:${{ github.sha }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max

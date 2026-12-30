@@ -14,7 +14,7 @@ updates:
       interval: monthly
 
   - package-ecosystem: github-actions
-    directory: /
+    directories: ["/", "/deploy/*"]   # /deploy/* covers the actions in your deployment target
     schedule:
       interval: monthly
     groups:

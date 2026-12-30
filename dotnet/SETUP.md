@@ -6,7 +6,7 @@ Copy everything inside `python/` or `dotnet/` into the root of your repo, includ
 `.github` folder. Then:
 
 - [ ] Edit the lines marked `CHANGE ME` in the `Dockerfile`.
-- [ ] Give the app a `/health` page that returns 200. AWS uses it to decide whether the app is up.
+- [ ] Give the app a `/health` page that returns 200. Deployment uses it to check that the app is up.
 - [ ] Python: have a `requirements.txt` and at least one test (pytest fails if it finds none).
 - [ ] C#: have a solution file in the repo root. The files assume .NET 10.
 
@@ -18,58 +18,32 @@ CI and the security checks now work. Deployment stays off until Part 3.
 - [ ] **Security settings:** turn on Dependabot alerts and security updates. On public repos, also turn on
       secret scanning, push protection, and CodeQL default setup.
 
-## Part 3: AWS deployment (when you're ready)
+## Part 3: Deployment (when you're ready)
 
-**This costs money while it runs.** Two always-on services plus a load balancer come to very roughly
-$50 a month. Set a budget alert in AWS Billing first, and do Part 5 when you're finished.
+The workflow in `.github/workflows/deploy.yml` builds once, releases to staging, checks the site, and then
+does the same for production. Where the app runs is up to the `deploy/` folder.
 
-You need the AWS CLI (signed in as an admin) and the GitHub CLI. Your region must have its default VPC.
+1. Pick a target from the starter's `deploy/` folder (for example `deploy/aws/`) and copy its **contents**
+   into a folder called `deploy/` in your repo. You should end up with `deploy/publish/action.yml` and
+   `deploy/release/action.yml`. To deploy some other way, see `deploy/README.md` in the starter.
 
-1. Get your repo's identity prefix. Repos created after July 15, 2026 have ID numbers in it, so don't
-   type it by hand:
-
-       gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix
-
-2. Create the image repository and roles:
-
-       aws cloudformation deploy --stack-name myapp-setup --template-file aws/setup.yml \
-         --capabilities CAPABILITY_IAM --region us-east-1 \
-         --parameter-overrides AppName=myapp "SubjectPrefix=PASTE_PREFIX_HERE"
-
-   For a second project in the same AWS account, add `CreateGitHubProvider=false`.
-
-3. Show the role ARNs:
-
-       aws cloudformation describe-stacks --stack-name myapp-setup --region us-east-1 \
-         --query "Stacks[0].Outputs[].[Description,OutputValue]" --output table
-
-4. In GitHub, go to Settings > Environments and create `staging` and `production`. Limit both to the
+2. In GitHub, go to Settings > Environments and create `staging` and `production`. Limit both to the
    `main` branch, and add yourself as a required reviewer on `production`. (On private repos, reviewers
    may need a paid plan. Without one, production deploys right after staging passes.)
 
-5. In Settings > Secrets and variables > Actions > Variables, add these. Add `AWS_ROLE_ARN` last,
-   because it switches deployment on.
+3. Follow the target's own `SETUP.md` (now at `deploy/SETUP.md` in your repo).
 
-   | Variable | Value |
-   |---|---|
-   | `APP_NAME` | same as `AppName` above |
-   | `AWS_REGION` | `us-east-1` |
-   | `EXECUTION_ROLE_ARN` | from item 3 |
-   | `INFRASTRUCTURE_ROLE_ARN` | from item 3 |
-   | `AWS_ROLE_ARN` | from item 3 |
+4. Last, in Settings > Secrets and variables > Actions > Variables, set `DEPLOY_ENABLED` to `true`.
+   This switches deployment on.
 
-6. Merge something to `main`. The site address appears in the log of the deploy step.
+5. Merge something to `main` that isn't only documentation. The site address appears in the log of the
+   "Check the live site" step.
 
 ## Part 4: Rolling back
 
-Open the last good run of the Deploy workflow and re-run only its `production` job. It redeploys that
-run's image without rebuilding. GitHub allows re-runs for 30 days.
+Open the last good run of the Deploy workflow and re-run only its `production` job. It releases that
+run's build again without rebuilding. GitHub allows re-runs for 30 days.
 
 ## Part 5: Shutting it down
 
-Delete the `AWS_ROLE_ARN` variable in GitHub, then:
-
-    aws ecs delete-express-gateway-service --region us-east-1 --service-arn SERVICE_ARN
-
-Run it for both services (their ARNs are in the ECS console), and then delete the `myapp-setup` stack.
-Check the EC2 console afterwards for a leftover load balancer.
+Delete the `DEPLOY_ENABLED` variable in GitHub, then follow the shutdown steps in `deploy/SETUP.md`.

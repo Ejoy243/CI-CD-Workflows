@@ -3,5 +3,5 @@
 .env*
 **/bin
 **/obj
-aws
+deploy
 *.md

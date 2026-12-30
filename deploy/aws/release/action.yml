@@ -1,0 +1,58 @@
+name: Release (AWS)
+description: Run a published image on ECS Express Mode
+
+inputs:
+  config:
+    description: All GitHub variables, as JSON
+    required: true
+  environment:
+    description: staging or production
+    required: true
+  version:
+    description: The version output of the publish action
+    required: true
+  app-env:
+    description: Environment variables for the app, as a JSON object
+    default: "{}"
+
+outputs:
+  url:
+    description: Address of the running app
+    value: ${{ steps.url.outputs.url }}
+
+runs:
+  using: composite
+  steps:
+    - uses: aws-actions/configure-aws-credentials@v6
+      with:
+        role-to-assume: ${{ fromJSON(inputs.config).AWS_ROLE_ARN }}
+        aws-region: ${{ fromJSON(inputs.config).AWS_REGION }}
+    - uses: aws-actions/amazon-ecr-login@v2
+      id: ecr
+    # {"KEY": "value"} -> [{"name": "KEY", "value": "value"}], the format ECS wants
+    - id: env
+      shell: bash
+      env:
+        APP_ENV_JSON: ${{ inputs.app-env }}
+      run: |
+        list=$(jq -c 'to_entries | map({name: .key, value: (.value | tostring)})' <<< "$APP_ENV_JSON")
+        echo "list=$list" >> "$GITHUB_OUTPUT"
+    - uses: aws-actions/amazon-ecs-deploy-express-service@v1
+      id: deploy
+      with:
+        service-name: ${{ fromJSON(inputs.config).APP_NAME }}-${{ inputs.environment }}
+        image: ${{ steps.ecr.outputs.registry }}/${{ fromJSON(inputs.config).APP_NAME }}@${{ inputs.version }}
+        execution-role-arn: ${{ fromJSON(inputs.config).EXECUTION_ROLE_ARN }}
+        infrastructure-role-arn: ${{ fromJSON(inputs.config).INFRASTRUCTURE_ROLE_ARN }}
+        container-port: 8080
+        health-check-path: /health
+        cpu: "256"
+        memory: "512"
+        min-task-count: 1
+        max-task-count: 1
+        environment-variables: ${{ steps.env.outputs.list }}
+    - id: url
+      shell: bash
+      env:
+        ENDPOINT: ${{ steps.deploy.outputs.endpoint }}
+      run: echo "url=https://${ENDPOINT#https://}" >> "$GITHUB_OUTPUT"
